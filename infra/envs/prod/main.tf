@@ -9,20 +9,12 @@ module "network" {
   single_nat_gateway = var.single_nat_gateway
 }
 
-module "ecr" {
-  source = "../../modules/ecr"
-
+data "aws_ecr_repository" "api" {
   name = "${var.project}/api"
 }
 
-resource "aws_ssm_parameter" "api_image_tag" {
-  name           = "/${var.project}/${var.environment}/api-image-tag"
-  type           = "String"
-  insecure_value = "bootstrap"
-
-  lifecycle {
-    ignore_changes = [insecure_value]
-  }
+data "aws_ssm_parameter" "api_image_tag" {
+  name = "/${var.project}/${var.environment}/api-image-tag"
 }
 
 resource "random_password" "jwt" {
@@ -64,8 +56,8 @@ module "app" {
   vpc_id              = module.network.vpc_id
   public_subnet_ids   = module.network.public_subnet_ids
   app_subnet_ids      = module.network.app_subnet_ids
-  image               = "${module.ecr.repository_url}:${aws_ssm_parameter.api_image_tag.insecure_value}"
-  app_version         = aws_ssm_parameter.api_image_tag.insecure_value
+  image               = "${data.aws_ecr_repository.api.repository_url}:${data.aws_ssm_parameter.api_image_tag.insecure_value}"
+  app_version         = data.aws_ssm_parameter.api_image_tag.insecure_value
   cpu                 = var.api_cpu
   memory              = var.api_memory
   min_count           = var.api_min_count

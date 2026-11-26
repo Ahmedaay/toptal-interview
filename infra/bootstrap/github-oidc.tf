@@ -56,12 +56,6 @@ data "aws_iam_policy_document" "plan_state" {
     actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.state.arn}/*"]
   }
-
-  statement {
-    effect    = "Deny"
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = ["*"]
-  }
 }
 
 resource "aws_iam_role_policy" "plan_state" {
