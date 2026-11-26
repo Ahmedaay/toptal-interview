@@ -1,0 +1,9 @@
+node_modules
+dist
+tmp
+coverage
+.nx
+.env
+.env.*
+Dockerfile
+.dockerignore
