@@ -3,6 +3,8 @@ import cors from 'cors';
 import * as bodyParser from 'body-parser';
 import routes from './app/routes/routes';
 import HttpException from './app/models/http-exception.model';
+import prisma from './prisma/prisma-client';
+import { log, requestLogger } from './app/logger';
 
 const app = express();
 
@@ -10,6 +12,8 @@ const app = express();
  * App Configuration
  */
 
+app.set('trust proxy', true);
+app.use(requestLogger);
 app.use(cors());
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
@@ -41,6 +45,7 @@ app.use(
       // @ts-ignore
       res.status(err.errorCode).json(err.message);
     } else if (err) {
+      log('error', 'unhandled error', { path: req.originalUrl, error: err.message, stack: err.stack });
       res.status(500).json(err.message);
     }
   },
@@ -52,6 +57,18 @@ app.use(
 
 const PORT = process.env.PORT || 3000;
 
-app.listen(PORT, () => {
-  console.info(`server up on port ${PORT}`);
+const server = app.listen(PORT, () => {
+  log('info', 'server started', { port: Number(PORT), version: process.env.APP_VERSION || 'dev' });
 });
+
+const shutdown = (signal: string) => {
+  log('info', 'shutting down', { signal });
+  server.close(async () => {
+    await prisma.$disconnect();
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(1), 10000).unref();
+};
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
