@@ -1,0 +1,56 @@
+name: conduit
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: conduit
+      POSTGRES_PASSWORD: conduit
+      POSTGRES_DB: conduit
+    ports:
+      - "5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U conduit -d conduit"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build: ./backend
+    image: conduit-api:local
+    command: ["npx", "prisma", "migrate", "deploy", "--schema", "prisma/schema.prisma"]
+    environment: &api-env
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: conduit
+      DB_USERNAME: conduit
+      DB_PASSWORD: conduit
+      JWT_SECRET: local-dev-secret
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    image: conduit-api:local
+    environment:
+      <<: *api-env
+      APP_VERSION: local
+    ports:
+      - "3000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build: ./frontend
+    image: conduit-web:local
+    ports:
+      - "8080:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  db-data:
