@@ -1,0 +1,176 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  TERRAFORM_VERSION: "1.17.2"
+  HURL_VERSION: "8.1.0"
+  ECR_REPOSITORY: conduit/api
+  IMAGE_TAG_PARAMETER: /conduit/prod/api-image-tag
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy to production
+    runs-on: ubuntu-latest
+    needs: ci
+    environment:
+      name: production
+      url: ${{ steps.outputs.outputs.app_url }}
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      app_url: ${{ steps.outputs.outputs.app_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and push the API image
+        env:
+          REPOSITORY_URL: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}
+        run: |
+          if aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$IMAGE_TAG" >/dev/null 2>&1; then
+            echo "Image $IMAGE_TAG already in ECR, skipping build"
+          else
+            docker buildx build backend \
+              --platform linux/amd64 \
+              --provenance=false \
+              --cache-from type=gha \
+              --cache-to type=gha,mode=max \
+              --tag "$REPOSITORY_URL:$IMAGE_TAG" \
+              --push
+          fi
+
+      - name: Point production at the new image
+        id: tag
+        run: |
+          previous=$(aws ssm get-parameter --name "$IMAGE_TAG_PARAMETER" --query Parameter.Value --output text)
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          aws ssm put-parameter --name "$IMAGE_TAG_PARAMETER" --value "$IMAGE_TAG" --overwrite >/dev/null
+          echo "Image tag: $previous -> $IMAGE_TAG"
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform apply
+        working-directory: infra/envs/prod
+        run: |
+          terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          terraform apply -input=false -auto-approve
+
+      - name: Read Terraform outputs
+        id: outputs
+        working-directory: infra/envs/prod
+        run: |
+          for name in app_url web_bucket cloudfront_distribution_id ecs_cluster ecs_service; do
+            echo "$name=$(terraform output -raw $name)" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Verify the new version is live
+        env:
+          CLUSTER: ${{ steps.outputs.outputs.ecs_cluster }}
+          SERVICE: ${{ steps.outputs.outputs.ecs_service }}
+        run: |
+          aws ecs wait services-stable --cluster "$CLUSTER" --services "$SERVICE"
+          primary=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" \
+            --query 'services[0].deployments' | jq '.[] | select(.status == "PRIMARY")')
+          task_def=$(echo "$primary" | jq -r '.taskDefinition')
+          rollout=$(echo "$primary" | jq -r '.rolloutState')
+          image=$(aws ecs describe-task-definition --task-definition "$task_def" \
+            --query 'taskDefinition.containerDefinitions[0].image' --output text)
+          echo "Running $image (rollout $rollout)"
+          if [[ "$image" != *":$IMAGE_TAG" || "$rollout" != "COMPLETED" ]]; then
+            echo "::error::ECS is not running $IMAGE_TAG. The deployment probably failed and was rolled back."
+            exit 1
+          fi
+
+      - name: Restore the previous image tag
+        if: failure() && steps.tag.outputs.previous != ''
+        run: |
+          aws ssm put-parameter --name "$IMAGE_TAG_PARAMETER" --value "${{ steps.tag.outputs.previous }}" --overwrite >/dev/null
+          echo "Image tag restored to ${{ steps.tag.outputs.previous }}"
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Build the frontend
+        working-directory: frontend
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run build
+
+      - name: Upload the frontend
+        env:
+          BUCKET: ${{ steps.outputs.outputs.web_bucket }}
+          DIST: frontend/dist/angular-conduit/browser
+        run: |
+          aws s3 sync "$DIST" "s3://$BUCKET" --delete --exclude index.html \
+            --cache-control "public,max-age=31536000,immutable"
+          aws s3 cp "$DIST/index.html" "s3://$BUCKET/index.html" --cache-control "no-cache"
+
+      - name: Invalidate the CDN cache
+        env:
+          DISTRIBUTION_ID: ${{ steps.outputs.outputs.cloudfront_distribution_id }}
+        run: |
+          id=$(aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "/*" \
+            --query Invalidation.Id --output text)
+          aws cloudfront wait invalidation-completed --distribution-id "$DISTRIBUTION_ID" --id "$id"
+
+  smoke:
+    name: Smoke tests
+    runs-on: ubuntu-latest
+    needs: deploy
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Hurl
+        run: |
+          curl -fsSL -o /tmp/hurl.deb "https://github.com/Orange-OpenSource/hurl/releases/download/${HURL_VERSION}/hurl_${HURL_VERSION}_amd64.deb"
+          sudo apt-get install -y /tmp/hurl.deb
+
+      - name: Run API tests against production
+        run: tests/api/run.sh
+        env:
+          HOST: ${{ needs.deploy.outputs.app_url }}
+          REPORT_DIR: ${{ runner.temp }}/smoke-report
+
+      - name: Check the deployed version
+        run: |
+          version=$(curl -fsS "${{ needs.deploy.outputs.app_url }}/api/health" | jq -r .version)
+          echo "Live version: $version"
+          test "$version" = "$IMAGE_TAG"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-test-report
+          path: ${{ runner.temp }}/smoke-report

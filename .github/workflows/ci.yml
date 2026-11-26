@@ -1,0 +1,170 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "22"
+  TERRAFORM_VERSION: "1.17.2"
+  HURL_VERSION: "8.1.0"
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+      - run: npx prisma generate
+      - run: npx tsc -p tsconfig.app.json --noEmit
+      - run: npx nx test api --ci
+      - run: npx nx build api --configuration=production
+
+      - name: Lint (non-blocking, inherited upstream issues)
+        run: npx nx lint api
+        continue-on-error: true
+
+  frontend:
+    name: Frontend tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bunx vitest run
+      - run: bun run build
+      - run: bun run format:check
+        continue-on-error: true
+
+  integration:
+    name: API integration tests
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Hurl
+        run: |
+          curl -fsSL -o /tmp/hurl.deb "https://github.com/Orange-OpenSource/hurl/releases/download/${HURL_VERSION}/hurl_${HURL_VERSION}_amd64.deb"
+          sudo apt-get install -y /tmp/hurl.deb
+
+      - name: Start the stack
+        run: |
+          docker compose up -d --build
+          for _ in $(seq 1 60); do
+            curl -fsS http://localhost:8080/api/health && exit 0
+            sleep 5
+          done
+          exit 1
+
+      - name: Run API tests
+        run: tests/api/run.sh
+        env:
+          HOST: http://localhost:8080
+          REPORT_DIR: ${{ runner.temp }}/api-report
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: api-test-report
+          path: ${{ runner.temp }}/api-report
+
+      - if: always()
+        run: docker compose down -v
+
+  image-scan:
+    name: Image security scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: docker build -t conduit-api:scan backend
+
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: conduit-api:scan
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+  terraform:
+    name: Terraform checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - run: terraform fmt -check -recursive infra
+
+      - name: Validate
+        run: |
+          for dir in infra/bootstrap infra/envs/prod; do
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+          done
+
+      - uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: infra
+          framework: terraform
+          quiet: true
+          soft_fail: true
+
+  plan:
+    name: Terraform plan
+    runs-on: ubuntu-latest
+    needs: terraform
+    if: github.event_name == 'pull_request' && vars.AWS_PLAN_ROLE_ARN != ''
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Plan
+        working-directory: infra/envs/prod
+        run: |
+          terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          terraform plan -input=false -lock=false -no-color -out=tfplan | tee plan.txt
+          {
+            echo '### Terraform plan'
+            echo '```'
+            grep -E '^(Plan:|No changes)' plan.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
