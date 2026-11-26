@@ -4,7 +4,7 @@
   "license": "MIT",
   "scripts": {
     "ng": "ng",
-    "setup": "git submodule init && git submodule update && bun install",
+    "setup": "bun install",
     "start": "ng serve",
     "build": "ng build",
     "test": "vitest",
@@ -18,8 +18,7 @@
     "test:e2e:report": "playwright show-report",
     "test:e2e:disabled": "cat e2e/DISABLED_TESTS.md",
     "format": "prettier --write \"**/*.{ts,html,css,json,md}\" \"!realworld/**\"",
-    "format:check": "prettier --check \"**/*.{ts,html,css,json,md}\" \"!realworld/**\"",
-    "prepare": "husky install"
+    "format:check": "prettier --check \"**/*.{ts,html,css,json,md}\" \"!realworld/**\""
   },
   "engines": {
     "node": ">=20.11.1"
