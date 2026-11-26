@@ -11,4 +11,8 @@ if [ -z "$DATABASE_URL" ] && [ -n "$DB_HOST" ]; then
   export DATABASE_URL
 fi
 
+if [ "$RUN_MIGRATIONS" = "true" ]; then
+  npx prisma migrate deploy --schema prisma/schema.prisma
+fi
+
 exec "$@"
