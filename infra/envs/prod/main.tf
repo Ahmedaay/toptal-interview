@@ -46,6 +46,7 @@ module "database" {
   app_security_group_id = module.app.app_security_group_id
   instance_class        = var.db_instance_class
   multi_az              = var.db_multi_az
+  backup_retention_days = var.db_backup_retention_days
 }
 
 module "logs" {

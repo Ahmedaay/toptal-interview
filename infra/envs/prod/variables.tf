@@ -28,6 +28,11 @@ variable "db_multi_az" {
   default = false
 }
 
+variable "db_backup_retention_days" {
+  type    = number
+  default = 1
+}
+
 variable "api_cpu" {
   type    = number
   default = 256
