@@ -1,5 +1,6 @@
-variable "github_repository" {
-  type = string
+variable "github_subject" {
+  type    = string
+  default = "repo:Ahmedaay@134738908/toptal-interview@1477514411"
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
@@ -25,7 +26,7 @@ data "aws_iam_policy_document" "plan_assume" {
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:*"]
+      values   = ["${var.github_subject}:*"]
     }
   }
 }
@@ -82,7 +83,7 @@ data "aws_iam_policy_document" "deploy_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:environment:production"]
+      values   = ["${var.github_subject}:environment:production"]
     }
   }
 }
