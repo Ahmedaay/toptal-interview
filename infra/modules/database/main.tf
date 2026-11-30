@@ -12,10 +12,8 @@ resource "aws_security_group" "db" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "from_app" {
-  for_each = toset(var.allowed_security_group_ids)
-
   security_group_id            = aws_security_group.db.id
-  referenced_security_group_id = each.value
+  referenced_security_group_id = var.app_security_group_id
   ip_protocol                  = "tcp"
   from_port                    = 5432
   to_port                      = 5432
