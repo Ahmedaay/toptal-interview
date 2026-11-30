@@ -15,7 +15,7 @@ env:
 jobs:
   plan:
     name: Terraform plan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: vars.AWS_PLAN_ROLE_ARN != ''
     permissions:
       contents: read
