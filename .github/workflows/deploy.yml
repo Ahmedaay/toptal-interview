@@ -22,6 +22,7 @@ env:
   ECR_REPOSITORY: conduit/api
   IMAGE_TAG_PARAMETER: /conduit/prod/api-image-tag
   IMAGE_TAG: ${{ github.sha }}
+  TF_VAR_alarm_email: ${{ secrets.ALARM_EMAIL }}
 
 jobs:
   ci:

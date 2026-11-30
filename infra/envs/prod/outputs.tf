@@ -25,3 +25,11 @@ output "api_log_group" {
 output "db_instance_id" {
   value = module.database.instance_id
 }
+
+output "dashboard_name" {
+  value = module.observability.dashboard_name
+}
+
+output "logs_bucket" {
+  value = module.logs.bucket_name
+}

@@ -25,3 +25,7 @@ output "master_secret_arn" {
 output "security_group_id" {
   value = aws_security_group.db.id
 }
+
+output "log_group_name" {
+  value = aws_cloudwatch_log_group.this["postgresql"].name
+}

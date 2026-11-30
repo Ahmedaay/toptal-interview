@@ -63,3 +63,8 @@ variable "deletion_protection" {
   type    = bool
   default = true
 }
+
+variable "log_retention_days" {
+  type    = number
+  default = 30
+}

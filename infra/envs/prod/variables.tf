@@ -47,3 +47,8 @@ variable "api_max_count" {
   type    = number
   default = 6
 }
+
+variable "alarm_email" {
+  type    = string
+  default = ""
+}

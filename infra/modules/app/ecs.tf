@@ -3,8 +3,15 @@ resource "aws_cloudwatch_log_group" "api" {
   retention_in_days = var.log_retention_days
 }
 
+resource "aws_cloudwatch_log_group" "container_insights" {
+  name              = "/aws/ecs/containerinsights/${var.name}/performance"
+  retention_in_days = var.log_retention_days
+}
+
 resource "aws_ecs_cluster" "this" {
   name = var.name
+
+  depends_on = [aws_cloudwatch_log_group.container_insights]
 
   setting {
     name  = "containerInsights"

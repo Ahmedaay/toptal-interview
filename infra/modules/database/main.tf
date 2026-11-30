@@ -66,6 +66,13 @@ resource "aws_iam_role_policy_attachment" "monitoring" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"
 }
 
+resource "aws_cloudwatch_log_group" "this" {
+  for_each = toset(["postgresql", "upgrade"])
+
+  name              = "/aws/rds/instance/${var.name}/${each.key}"
+  retention_in_days = var.log_retention_days
+}
+
 resource "aws_db_instance" "this" {
   identifier     = var.name
   engine         = "postgres"
@@ -107,4 +114,6 @@ resource "aws_db_instance" "this" {
   final_snapshot_identifier  = "${var.name}-final"
 
   tags = { Backup = "daily" }
+
+  depends_on = [aws_cloudwatch_log_group.this]
 }
